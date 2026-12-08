@@ -1,0 +1,10 @@
+.venv/
+venv/
+.venv-aspose/
+pruebas-aspose/
+pruebas-docx2pdf/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.local-data/
+.env
