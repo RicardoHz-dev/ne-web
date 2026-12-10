@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 
 interface Props {
+  publication?: { message: string; error: boolean };
+  onRetryPublication: () => void;
   folderName: string;
   documentFileName: string;
   excelFileCount: number;
@@ -25,6 +27,8 @@ type DownloadTarget = "excel" | "word" | "folder";
 
 export function CompleteDialog({
   folderName,
+  publication,
+  onRetryPublication,
   documentFileName,
   excelFileCount,
   onClose,
@@ -72,7 +76,7 @@ export function CompleteDialog({
       <div className="complete-dialog-top">
         <div className="complete-dialog-state">
           <span className="complete-dialog-icon"><Check size={16} aria-hidden="true" /></span>
-          <span className="section-eyebrow">ENTREGA COMPLETADA</span>
+          <span className="section-eyebrow">ENTREGA LISTA</span>
         </div>
         <h2 id="complete-title">Tu carpeta {folderName} está lista</h2>
         <p id="complete-description">Descarga los libros de Excel, el documento Word o la carpeta completa.</p>
@@ -123,6 +127,13 @@ export function CompleteDialog({
             */}
           </div>
         </section>
+        {publication && <div className="delivery-publication">
+          {publication.error
+            ? <p className="complete-download-error" role="alert">{publication.message}</p>
+            : <p role="status"><strong>{publication.message}</strong></p>}
+          {publication.error && <button type="button" className="secondary-action" disabled={busy}
+            onClick={onRetryPublication}>Reintentar guardado</button>}
+        </div>}
         {downloadError && <p className="complete-download-error" role="alert">{downloadError}</p>}
       </div>
 

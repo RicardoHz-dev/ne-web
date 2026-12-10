@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CircleAlert, Download, Inbox } from "lucide-react";
+import { CircleAlert, Download, Inbox, LoaderCircle } from "lucide-react";
 import { StyledSelect } from "@/components/ui/StyledSelect";
 import type { ExcelOutputFile } from "@/services/generator.api";
 import type {
@@ -13,6 +13,8 @@ import type {
 
 interface Props {
   demo: boolean;
+  excelProcessing: boolean;
+  wordProcessing: boolean;
   excelResults: ResultRow[];
   wordResults: ResultRow[];
   excelFiles: ExcelOutputFile[];
@@ -63,6 +65,8 @@ function getResultDetail(row: ResultRow) {
 
 export function ResultsPanel({
   demo,
+  excelProcessing,
+  wordProcessing,
   excelResults,
   wordResults,
   excelFiles,
@@ -86,6 +90,7 @@ export function ResultsPanel({
   const lastNavigation = useRef<number>(0);
 
   const showWord = tab === "word";
+  const processing = showWord ? wordProcessing : excelProcessing;
   const rows = showWord ? wordResults : excelResults;
   const priority: Record<RowState, number> = { ERROR: 0, ADVERTENCIA: 1, PENDIENTE: 2, OK: 3 };
   const visibleRows = rows.filter(
@@ -227,9 +232,9 @@ export function ResultsPanel({
               {visibleRows.length === 0 && (
                 <tr>
                   <td colSpan={generatedExcelView ? 5 : 4} className="empty-results">
-                    <Inbox size={20} />
-                    <span>
-                      {rows.length === 0
+                    {processing ? <LoaderCircle size={20} className="process-spinner" aria-hidden="true" /> : <Inbox size={20} />}
+                    <span role="status">
+                      {processing ? "Procesando…" : rows.length === 0
                         ? "Todavía no hay resultados para este proceso."
                         : "No hay registros con el estado seleccionado."}
                     </span>

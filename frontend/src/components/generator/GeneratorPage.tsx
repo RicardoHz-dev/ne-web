@@ -6,18 +6,20 @@ import { InstitutionalHeader } from "@/components/layout/InstitutionalHeader";
 import { InstitutionalFooter } from "@/components/layout/InstitutionalFooter";
 import { HeroSection } from "@/components/layout/HeroSection";
 import { BackToTop } from "@/components/ui/BackToTop";
-import { getBaseCode } from "@/lib/demo";
-import { createDelivery, validateExcel, generateExcel, validateWord, generateWord,
+import { digest, pickDestination, preview, rememberedDestination, saveLocal } from "@/lib/localDelivery";
+import { getBaseCode, getReportDestination } from "@/lib/demo";
+import { createDelivery, deliveryFile, validateExcel, generateExcel, validateWord, generateWord,
   createDeliveryVersion, downloadExcelZip, downloadExcelFile, downloadFullPackage, downloadWord,
   // downloadPdf,
   type ExcelOutputFile,
   type ValidationResponse } from "@/services/generator.api";
-import type { GeneratorConfig, GeneratorMetrics, ResultRow, ResultsNavigation, ResultTab, StepStage } from "@/types/generator";
+import type { GeneratorConfig, GeneratorMetrics, ReportCode, ResultRow, ResultsNavigation, ResultTab, StepStage } from "@/types/generator";
 import { SettingsPanel } from "./SettingsPanel";
 import { ProcessCard } from "./ProcessCard";
 import { ResultsPanel } from "./ResultsPanel";
 import { MetricsSummary } from "./MetricsSummary";
 import { CompleteDialog } from "./CompleteDialog";
+import { DeliveryProgressDialog } from "./DeliveryProgressDialog";
 import { ConfirmRerunDialog } from "./ConfirmRerunDialog";
 import { ConfirmConfigChangeDialog } from "./ConfirmConfigChangeDialog";
 
@@ -34,7 +36,15 @@ function allResultsResolved(rows: ResultRow[]) {
 
 export function GeneratorPage() {
   const [config, setConfig] = useState<GeneratorConfig>(INITIAL_CONFIG);
-  const needsExcelConfig = !config.report || !config.period;
+  const [destination, setDestination] = useState<Awaited<ReturnType<typeof pickDestination>>>();
+  const [pendingDestination, setPendingDestination] = useState<Awaited<ReturnType<typeof pickDestination>>>();
+  const [restoringDestination, setRestoringDestination] = useState(false);
+  const [choosingDestination, setChoosingDestination] = useState(false);
+  const [publicationProgress, setPublicationProgress] = useState<{ prepared: number; saved: number; total: number }>();
+  const [publication, setPublication] = useState<{ message: string; error: boolean }>();
+  const excelConfigNotice = !config.report || !config.period ? EXCEL_CONFIG_NOTICE
+    : restoringDestination ? "Buscando la carpeta guardada."
+    : !destination ? (pendingDestination ? "Autoriza la escritura en la carpeta de OneDrive." : "Selecciona la carpeta de OneDrive en Configuración general.") : "";
   const [excelFile, setExcelFile] = useState<File | null>(null);
   const [wordFile, setWordFile] = useState<File | null>(null);
   const [processedExcel, setProcessedExcel] = useState<File | null>(null);
@@ -62,6 +72,29 @@ export function GeneratorPage() {
   const navigationId = useRef(0);
 
   useEffect(() => () => { version.current += 1; }, []);
+
+  const report = config.report;
+  useEffect(() => {
+    if (!report) return;
+    let active = true;
+    async function restore() {
+      try {
+        if (!report) return;
+        const folder = await rememberedDestination(getReportDestination(report));
+        if (!folder || !active) return;
+        const permission = await folder.queryPermission({ mode: "readwrite" }).catch(() => "prompt");
+        if (!active) return;
+        if (permission === "granted") setDestination(folder);
+        else setPendingDestination(folder);
+      } catch {
+        // La selección manual sigue disponible si el almacenamiento está bloqueado.
+      } finally {
+        if (active) setRestoringDestination(false);
+      }
+    }
+    void restore();
+    return () => { active = false; };
+  }, [report]);
 
   const notify = (text: string, type: NoticeType = "info") => {
     setNoticeType(type);
@@ -108,6 +141,7 @@ export function GeneratorPage() {
     // No se interrumpe el cálculo servidor: se ignoran respuestas antiguas.
     setStage("idle");
     setShowComplete(false);
+    setPublication(undefined);
     setExcelStatus("pending");
     setWordStatus("pending");
     setExcelResults([]);
@@ -126,12 +160,17 @@ export function GeneratorPage() {
 
   const applyConfig = (next: GeneratorConfig) => {
     setPendingConfig(null);
+    if (next.report !== config.report) {
+      setRestoringDestination(Boolean(next.report));
+      setDestination(undefined);
+      setPendingDestination(undefined);
+    }
     setConfig(next);
     invalidateRun();
     setExcelFile(null);
     setWordFile(null);
-    if (next.report && next.period) {
-      notify("Parámetros completos. Ahora selecciona el archivo Excel.");
+    if (next.report === config.report && next.period && destination) {
+      notify("Ahora selecciona el archivo Excel.");
     } else {
       setMessage("");
     }
@@ -190,8 +229,8 @@ export function GeneratorPage() {
 
   const handleExcel = async (confirmedRerun = false) => {
     if (running.current) return;
-    if (needsExcelConfig) {
-      notify(EXCEL_CONFIG_NOTICE);
+    if (excelConfigNotice) {
+      notify(excelConfigNotice);
       return;
     }
     if (!excelFile) {
@@ -208,6 +247,7 @@ export function GeneratorPage() {
     setMessage("");
     setExcelStatus("validating");
     setShowComplete(false);
+    setPublication(undefined);
     setStage("idle");
     setExcelResults([]);
     setWordResults([]);
@@ -226,7 +266,6 @@ export function GeneratorPage() {
       if (token !== version.current) return;
       const validation = await validateExcel(delivery.delivery_id, excelFile);
       if (token !== version.current) return;
-      setExcelResults(mapValidationRows(validation));
       setExcelMetrics({ tables: validation.metrics.cuadros ?? 0, charts: validation.metrics.graficos ?? 0, sheets: validation.metrics.hojas ?? 0 });
       if (validation.status === "ERROR") {
         registerExcelError(validation.message, mapValidationRows(validation));
@@ -267,6 +306,88 @@ export function GeneratorPage() {
     notify("El procesamiento de Word encontró errores. Revisa los resultados, corrige el Word y vuelve a procesarlo.", "error");
   };
 
+  const chooseDestination = async (change = false) => {
+    if (!config.report || running.current || restoringDestination) return;
+    running.current = true;
+    setChoosingDestination(true);
+    try {
+      const expected = getReportDestination(config.report);
+      const retry = !change && pendingDestination;
+      const folder = retry || await pickDestination(expected);
+      try {
+        if (await folder.requestPermission({ mode: "readwrite" }) !== "granted") {
+          throw new Error("Autoriza la escritura para activar el envío automático.");
+        }
+      } catch (error) {
+        if (!retry && error instanceof DOMException && error.name === "SecurityError") {
+          setPendingDestination(folder);
+          return;
+        }
+        throw error;
+      }
+      setPendingDestination(undefined);
+      setDestination(folder);
+      await rememberedDestination(expected, folder).catch(() => undefined);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        notify(error instanceof Error ? error.message : "No se pudo seleccionar la carpeta.", "error");
+      }
+    } finally {
+      running.current = false;
+      setChoosingDestination(false);
+    }
+  };
+
+  const publishDelivery = async (report: ReportCode, id: number, filename: string, token: number, retry = false) => {
+    if (!destination) return;
+    setPublicationProgress({ prepared: 0, saved: 0, total: excelFiles.length + 1 });
+    setPublication(undefined);
+    let writing = false;
+    try {
+      const options = { mode: "readwrite" } as const;
+      const permission = retry ? await destination.requestPermission(options) : await destination.queryPermission(options);
+      if (permission !== "granted") throw new Error("Vuelve a autorizar la carpeta y reintenta el envío.");
+      const content = new Map<string, Blob>();
+      for (const file of excelFiles) {
+        const blob = await deliveryFile(id, file.name);
+        if (await digest(blob) !== file.sha256) throw new Error("No se pudo verificar " + file.name + ".");
+        content.set(file.name, blob);
+        setPublicationProgress({ prepared: content.size, saved: 0, total: excelFiles.length + 1 });
+      }
+      content.set(filename, await deliveryFile(id));
+      setPublicationProgress({ prepared: content.size, saved: 0, total: content.size });
+      await navigator.locks.request(getReportDestination(report), async () => {
+        if (token !== version.current) return;
+        const plan = await preview(destination, report, [...content.keys()]);
+        if (token !== version.current) return;
+        writing = true;
+        let saved = 0;
+        await saveLocal(destination, report, plan, content, () => {
+          setPublicationProgress({ prepared: content.size, saved: ++saved, total: content.size });
+        });
+        setPublication({ message: "Guardado en " + destination.name + "/" + plan.name +
+          ". Comprueba la sincronización en OneDrive.", error: false });
+      });
+    } catch (error) {
+      if (token !== version.current) return;
+      const detail = error instanceof Error ? error.message : "Revisa los permisos y cierra los archivos abiertos.";
+      setPublication({ message: (writing ? "La carpeta puede haber quedado parcialmente actualizada. " : "No se guardó la entrega. ") +
+        detail, error: true });
+    } finally {
+      setPublicationProgress(undefined);
+    }
+  };
+
+  const retryPublication = async () => {
+    if (running.current || !config.report || !wordOutput || !deliveryReady || !publication?.error) return;
+    running.current = true;
+    try {
+      await publishDelivery(config.report, wordOutput.id, wordOutput.filename, version.current, true);
+    } finally {
+      running.current = false;
+    }
+  };
+
   const handleWord = async (confirmedRerun = false) => {
     if (running.current) return;
     if (stage !== "excel" && stage !== "complete") {
@@ -293,6 +414,7 @@ export function GeneratorPage() {
     setWordStatus("validating");
     setWordHasRun(true);
     setShowComplete(false);
+    setPublication(undefined);
     setExcelMetrics((prev) => ({ ...prev, markers: 0, links: 0 /* , pdfPages: 0 */ }));
     setWordResults([]);
     setWordOutput(null);
@@ -310,7 +432,6 @@ export function GeneratorPage() {
       const validation = await validateWord(deliveryId, wordFile);
       if (token !== version.current) return;
       const validationRows = mapValidationRows(validation);
-      setWordResults(validationRows);
       setExcelMetrics((prev) => ({ ...prev, markers: validation.metrics.marcadores ?? 0, links: 0 }));
       if (validation.status === "ERROR" || validationRows.some((row) => row.status === "ERROR")) {
         registerWordError(validation.message, validationRows);
@@ -337,6 +458,11 @@ export function GeneratorPage() {
       const excelOk = excelStatus === "completed" && allResultsResolved(excelResults);
       const wordOk = allResultsResolved(finalWordResults);
       const completeClean = excelOk && wordOk;
+      if (config.report && destination && completeClean &&
+          [...excelResults, ...finalWordResults].every((row) => row.status === "OK")) {
+        await publishDelivery(config.report, deliveryId, filename, token);
+        if (token !== version.current) return;
+      }
       setShowComplete(completeClean);
       if (!completeClean) {
         if (wordOk) reviewResults("excel", excelResults);
@@ -411,7 +537,7 @@ export function GeneratorPage() {
     if (kind === "word") void handleWord(true);
   };
 
-  const isBusy = excelStatus === "validating" || excelStatus === "processing" ||
+  const isBusy = choosingDestination || Boolean(publicationProgress) || excelStatus === "validating" || excelStatus === "processing" ||
     wordStatus === "validating" || wordStatus === "processing";
   const NoticeIcon = noticeType === "success" ? CheckCircle2 : noticeType === "info" ? Info : CircleAlert;
 
@@ -428,23 +554,25 @@ export function GeneratorPage() {
                 <h2>CONFIGURACIÓN GENERAL</h2>
               </div>
               <button type="button" className="workspace-reset" disabled={isBusy} onClick={() => requestConfigChange(INITIAL_CONFIG)}>
-                <RotateCcw size={14} aria-hidden="true" /> Limpiar
+                <RotateCcw size={14} aria-hidden="true" /> Reiniciar
               </button>
             </div>
             <div className="generator-grid">
-              <SettingsPanel config={config} disabled={isBusy} onChange={requestConfigChange} />
+              <SettingsPanel config={config} disabled={isBusy} onChange={requestConfigChange}
+                destinationSelected={Boolean(destination)} choosingDestination={choosingDestination} restoringDestination={restoringDestination} needsDestinationPermission={Boolean(pendingDestination)}
+                onChooseDestination={() => void chooseDestination()} onChangeDestination={() => void chooseDestination(true)} />
               <div className="generation-heading">
                 <span className="section-eyebrow">PROCESAMIENTO DE EXCEL Y WORD</span>
                 <h2>ESPACIO DE GENERACIÓN</h2>
               </div>
               <div className="process-stack">
-                <ProcessCard kind="excel" file={excelFile} demo={false} stage={stage} status={excelStatus}
-                  selectionNotice={needsExcelConfig ? EXCEL_CONFIG_NOTICE : undefined}
-                  onSelectionBlocked={() => notify(EXCEL_CONFIG_NOTICE)}
+                <ProcessCard kind="excel" file={excelFile} demo={false} stage={stage} status={excelStatus} results={excelResults}
+                  selectionNotice={excelConfigNotice || undefined}
+                  onSelectionBlocked={() => notify(excelConfigNotice)}
                   retainedFileName={excelPackageId !== null && processedExcel !== excelFile ? processedExcel?.name : undefined}
                   isBusy={isBusy} onFileChange={(file) => handleFile("excel", file)}
                   onFileError={(text) => notify(text, "error")} onRun={() => void handleExcel()} />
-                <ProcessCard kind="word" file={wordFile} demo={false} stage={stage} status={wordStatus}
+                <ProcessCard kind="word" file={wordFile} demo={false} stage={stage} status={wordStatus} results={wordResults}
                   retainedFileName={wordPackageId !== null && processedWord !== wordFile ? processedWord?.name : undefined}
                   isBusy={isBusy} onFileChange={(file) => handleFile("word", file)}
                   onFileError={(text) => notify(text, "error")} onRun={() => void handleWord()} />
@@ -465,6 +593,8 @@ export function GeneratorPage() {
         <section className="results-section">
           <div className="site-container">
             <ResultsPanel key={getBaseCode(config)} demo={false} excelResults={excelResults} wordResults={wordResults}
+              excelProcessing={excelStatus === "validating" || excelStatus === "processing"}
+              wordProcessing={wordStatus === "validating" || wordStatus === "processing"}
               excelFiles={excelFiles} onDownloadExcelFile={downloadExcelOutput}
               excelGenerated={excelPackageId !== null} outputFolderName={outputFolderName}
               onDownloadExcel={() => downloadFromResults(downloadGeneratedExcel)} wordGenerated={wordPackageId !== null}
@@ -483,8 +613,9 @@ export function GeneratorPage() {
           </div>
         </section> */}
       </main>
-      {showComplete && deliveryReady && outputFolderName && wordOutput && (
-        <CompleteDialog folderName={outputFolderName} documentFileName={wordOutput.filename}
+      {publicationProgress && <DeliveryProgressDialog {...publicationProgress} />}
+      {!publicationProgress && showComplete && deliveryReady && config.report && outputFolderName && wordOutput && (
+        <CompleteDialog publication={publication} onRetryPublication={() => void retryPublication()} folderName={outputFolderName} documentFileName={wordOutput.filename}
           excelFileCount={excelMetrics?.files ?? excelFiles.length}
           onClose={() => setShowComplete(false)}
           onDownload={downloadFull}

@@ -1192,3 +1192,34 @@ main { flex:1; }
   .file-name { max-width:calc(100vw - 200px); }
   .file-picker-actions { flex:0 0 auto; }
 }
+
+.process-card-word .file-picker :is(.button-browse, .file-clear):enabled:is(:hover, :active) {
+  background:#e8f3fd;
+  border-color:#98c6e8;
+  color:#09578f;
+}
+.process-card-word .file-picker :is(.button-browse, .file-clear):enabled:active {
+  background:#d9ebfa;
+}
+.process-status-warning { color:#854d0e; background:#fffbeb; border-color:#f3d286; }
+.delivery-publication { margin-block:12px; }
+
+.settings-form { align-items:start; }
+.settings-form .form-field label,
+.destination-label { min-height:20px; }
+.settings-form .form-field label { display:flex; align-items:center; gap:4px; }
+.destination-label { display:flex; align-items:center; gap:5px; margin-bottom:6px; }
+.settings-form .destination-label label { margin:0; }
+.destination-help { display:grid; place-items:center; width:24px; height:20px; padding:0; border:0; border-radius:5px; background:transparent; color:#2878a8; cursor:pointer; }
+.destination-help:is(:hover,:focus-visible) { background:#e6f3fb; }
+.destination-example { margin-top:13px; border:1px solid #d7e3eb; border-radius:9px; overflow:hidden; }
+.destination-example-path { display:flex; flex-wrap:wrap; gap:7px; padding:9px 10px; background:#f0f8fc; color:#29465b; font-size:12px; }
+.destination-example ul { list-style:none; margin:0; padding:5px; }
+.destination-example li { display:flex; align-items:center; gap:7px; padding:6px; font-size:12px; overflow-wrap:anywhere; }
+.destination-example li svg { flex:none; color:#9a6509; }
+.destination-example-selected { background:#dcefff; border-radius:5px; color:#0d5076; font-weight:650; }
+.onedrive-help-dialog { max-height:calc(100dvh - 28px); overflow:auto; }
+.onedrive-help-dialog .primary-action:disabled { opacity:.55; cursor:not-allowed; }
+
+.delivery-progress-dialog progress { display:block; width:100%; height:10px; margin:16px 0 9px; accent-color:#2878a8; }
+.delivery-publication .secondary-action { margin-top:8px; }

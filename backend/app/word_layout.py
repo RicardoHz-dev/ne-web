@@ -135,6 +135,7 @@ def image_left(p, root, styles):
     indent = props.get("ind", {})
     left = int(indent.get("start", indent.get("left", "0")))
     right = int(indent.get("end", indent.get("right", "0")))
+    first_line_left = left + int(indent.get("firstLine", "0")) - int(indent.get("hanging", "0"))
     align = props.get("jc", {}).get("val", "left")
     positions = []
     for drawing in drawings:
@@ -165,11 +166,11 @@ def image_left(p, root, styles):
                                                 else available - width if alignment == "right" else 0)))
             continue
         if align == "center":
-            positions.append(round(left + (area - left - right - width) / 2))
+            positions.append(round(first_line_left + (area - first_line_left - right - width) / 2))
         elif align in {"right", "end"}:
             positions.append(round(area - right - width))
         else:
-            positions.append(round(left + int(indent.get("firstLine", "0")) - int(indent.get("hanging", "0"))))
+            positions.append(first_line_left)
     if not positions:
         return None
     return min(positions)

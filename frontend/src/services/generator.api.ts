@@ -260,13 +260,22 @@ export function generateWord(deliveryId: number): Promise<WordGenerationResponse
   return request<WordGenerationResponse>(`/entregas/${deliveryId}/procesar-word`, { method: "POST" });
 }
 
-async function downloadBinary(deliveryId: number, path: string, filename: string): Promise<void> {
+async function binary(deliveryId: number, path: string): Promise<Blob> {
   const response = await fetchFromBackend(`/entregas/${deliveryId}${path}`);
   if (!response.ok) {
     throw await responseError(response, "No se pudo descargar el archivo.");
   }
   const blob = await response.blob();
   if (!blob.size) throw new ApiError(500, "El archivo recibido está vacío.");
+  return blob;
+}
+
+export function deliveryFile(id: number, excelName?: string) {
+  return binary(id, excelName ? "/excel/archivos/" + encodeURIComponent(excelName) : "/word/documento");
+}
+
+async function downloadBinary(deliveryId: number, path: string, filename: string): Promise<void> {
+  const blob = await binary(deliveryId, path);
   const url = URL.createObjectURL(blob);
   try {
     const a = document.createElement("a");
@@ -290,3 +299,4 @@ export function downloadWord(id: number, filename: string): Promise<void> {
 // export function downloadPdf(id: number, filename: string): Promise<void> {
 //   return downloadBinary(id, "/word/pdf", filename);
 // }
+
